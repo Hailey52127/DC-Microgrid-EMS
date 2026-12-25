@@ -1,6 +1,6 @@
 Dependencies for Project 'template', Target 'default': (DO NOT MODIFY !)
 CompilerVersion: 5060750::V5.06 update 6 (build 750)::ARMCC
-F (.\user\main.c)(0x6B1FB64D)(--c99 --gnu -c --cpu Cortex-M3 -D__MICROLIB -g -O0 --apcs=interwork --split_sections -I .\std_periph_driver\inc -I .\user -I .\my_lib -I .\my_lib\font -I .\my_lib\font\.h --no-multibyte-chars-I.\RTE\_default-ID:\KEIL\KEIL_MDK\PACK\Keil\STM32F1xx_DFP\2.3.0\Device\Include-ID:\KEIL\KEIL_MDK\ARM\CMSIS\Include-D__UVISION_VERSION="529" -DSTM32F10X_MD-o .\objects\main.o --omf_browse .\objects\main.crf --depend .\objects\main.d)
+F (.\user\main.c)(0x6B2E7513)(--c99 --gnu -c --cpu Cortex-M3 -D__MICROLIB -g -O0 --apcs=interwork --split_sections -I .\std_periph_driver\inc -I .\user -I .\my_lib -I .\my_lib\font -I .\my_lib\font\.h --no-multibyte-chars-I.\RTE\_default-ID:\KEIL\KEIL_MDK\PACK\Keil\STM32F1xx_DFP\2.3.0\Device\Include-ID:\KEIL\KEIL_MDK\ARM\CMSIS\Include-D__UVISION_VERSION="529" -DSTM32F10X_MD-o .\objects\main.o --omf_browse .\objects\main.crf --depend .\objects\main.d)
 I (.\std_periph_driver\inc\stm32f10x.h)(0x65D9A79F)
 I (.\std_periph_driver\inc\core_cm3.h)(0x644612F7)
 I (D:\KEIL\KEIL_MDK\ARM\ARMCC\include\stdint.h)(0x5D9AD218)
@@ -31,6 +31,7 @@ I (.\std_periph_driver\inc\stm32f10x_spi.h)(0x644612F7)
 I (.\std_periph_driver\inc\stm32f10x_tim.h)(0x646763F8)
 I (.\std_periph_driver\inc\stm32f10x_usart.h)(0x644612F7)
 I (.\std_periph_driver\inc\stm32f10x_wwdg.h)(0x644612F7)
+I (.\my_lib\usart.h)(0x66D452EF)
 I (.\my_lib\delay.h)(0x66F3D2B8)
 F (.\user\system_stm32f10x.c)(0x64C61031)(--c99 --gnu -c --cpu Cortex-M3 -D__MICROLIB -g -O0 --apcs=interwork --split_sections -I .\std_periph_driver\inc -I .\user -I .\my_lib -I .\my_lib\font -I .\my_lib\font\.h --no-multibyte-chars-I.\RTE\_default-ID:\KEIL\KEIL_MDK\PACK\Keil\STM32F1xx_DFP\2.3.0\Device\Include-ID:\KEIL\KEIL_MDK\ARM\CMSIS\Include-D__UVISION_VERSION="529" -DSTM32F10X_MD-o .\objects\system_stm32f10x.o --omf_browse .\objects\system_stm32f10x.crf --depend .\objects\system_stm32f10x.d)
 I (.\std_periph_driver\inc\stm32f10x.h)(0x65D9A79F)
