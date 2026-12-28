@@ -1,14 +1,51 @@
+"""微网智衡上位机主窗口。由项目根目录的 main.py 启动。"""
 
-import sys
+import math
+from collections import deque
+import time
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QFrame, QStackedWidget,
-    QGridLayout, QSizePolicy, QComboBox
+    QGridLayout, QComboBox, QButtonGroup
 )
 from communication.serial_manager import SerialManager
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer, Slot
 import pyqtgraph as pg
+
+
+# 与 STM32 的 JSON 字段一致。顺序同总览页，最后一列为小数位数。
+CHANNELS = {
+    "pv_power":        ("光伏功率", "W",   "#DA8609", 2),
+    "wind_power":      ("风电功率", "W",   "#1677D2", 2),
+    "battery_power":   ("储能功率", "W",   "#13865E", 2),
+    "load_power":      ("负载功率", "W",   "#D84848", 2),
+    "battery_voltage": ("电池电压", "V",   "#7057CA", 2),
+    "battery_current": ("电池电流", "A",   "#137C99", 2),
+    "battery_soc":     ("电池 SOC", "%",   "#39744C", 0),
+    "light":           ("环境光照", "Lux", "#AE6920", 0),
+}
+TIMEOUT_S = 3.0  # 目前 STM32 约每秒发送一次
+POWER_KEYS = ("pv_power", "wind_power", "battery_power", "load_power")
+
+
+def read_value(value):
+    """缺失和非法数据保留为空，不能当成零功率。"""
+    if isinstance(value, bool):
+        return math.nan
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return math.nan
+    return number if math.isfinite(number) else math.nan
+
+
+def display_value(key, value):
+    if not math.isfinite(value):
+        return "--"
+    if abs(value) >= 1e7:
+        return f"{value:.2e}"
+    return f"{value:.{CHANNELS[key][3]}f}"
 
 
 class MainWindow(QMainWindow):
@@ -31,6 +68,11 @@ class MainWindow(QMainWindow):
 
         # 初始化串口管理器
         self.serial_manager = SerialManager()
+        self.max_plot_points = 120
+        self.selected_key = "pv_power"
+        self.connected = False
+        self._closing = False
+        self.reset_samples()
 
         self.setStyleSheet("""
             QMainWindow {
@@ -139,6 +181,11 @@ class MainWindow(QMainWindow):
 
 
         self.init_ui()
+        # 串口信号只入缓存。GUI 线程每 200 ms 检查状态，有新数据时才重绘。
+        self.refresh_timer = QTimer(self)
+        self.refresh_timer.timeout.connect(self.refresh_display)
+        self.refresh_timer.start(200)
+        self.refresh_display()
 
     # ==================== 主界面 ====================
 
@@ -168,10 +215,8 @@ class MainWindow(QMainWindow):
         # 页面切换区域
         self.stack = QStackedWidget()
         self.stack.addWidget(self.create_dashboard())
-
-
-
-        for name in self.page_names[1:]:
+        self.stack.addWidget(self.create_monitor())
+        for name in self.page_names[2:]:
             self.stack.addWidget(self.create_placeholder(name))
 
         right_layout.addWidget(self.stack)
@@ -247,11 +292,12 @@ class MainWindow(QMainWindow):
         topbar.setFixedHeight(75)
 
         layout = QHBoxLayout(topbar)
-        layout.setContentsMargins(25, 0, 25, 0)
-        layout.setSpacing(12)
+        layout.setContentsMargins(20, 0, 20, 0)
+        layout.setSpacing(8)
 
         title = QLabel("智能能源管理系统")
         title.setObjectName("SystemTitle")
+        title.setMinimumWidth(title.sizeHint().width())
         layout.addWidget(title)
 
         layout.addStretch()
@@ -259,6 +305,9 @@ class MainWindow(QMainWindow):
         # 串口选择
         self.port_combo = QComboBox()
         self.port_combo.setMinimumWidth(125)
+        self.port_combo.setMaximumWidth(210)
+        self.port_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.port_combo.setMinimumContentsLength(15)
         self.port_combo.addItem("选择串口")
 
         # 刷新串口按钮
@@ -277,7 +326,7 @@ class MainWindow(QMainWindow):
             "115200"
         ])
         self.baud_combo.setCurrentText("115200")
-        self.baud_combo.setMinimumWidth(100)
+        self.baud_combo.setMinimumWidth(88)
 
         # 连接按钮
         self.connect_button = QPushButton("连接")
@@ -292,6 +341,8 @@ class MainWindow(QMainWindow):
         )
         self.disconnect_button.setEnabled(False)
 
+        for control in (self.refresh_button, self.connect_button, self.disconnect_button):
+            control.setFixedWidth(58)
         # 连接状态
         self.connection_label = QLabel("● 未连接")
         self.connection_label.setObjectName("Status")
@@ -338,12 +389,7 @@ class MainWindow(QMainWindow):
 
         self.cards = {}
 
-        card_configs = [
-            ("光伏功率", "pv_power", "W"),
-            ("风电功率", "wind_power", "W"),
-            ("储能功率", "battery_power", "W"),
-            ("负载功率", "load_power", "W"),
-        ]
+        card_configs = [(CHANNELS[k][0], k, CHANNELS[k][1]) for k in POWER_KEYS]
 
         for index, (name, key, unit) in enumerate(card_configs):
 
@@ -360,12 +406,7 @@ class MainWindow(QMainWindow):
         state_grid = QGridLayout()
         state_grid.setSpacing(15)
 
-        state_configs = [
-            ("电池电压", "battery_voltage", "V"),
-            ("电池电流", "battery_current", "A"),
-            ("电池 SOC", "battery_soc", "%"),
-            ("环境光照", "light", "Lux"),
-        ]
+        state_configs = [(v[0], k, v[1]) for k, v in CHANNELS.items() if k not in POWER_KEYS]
 
         for index, (name, key, unit) in enumerate(state_configs):
 
@@ -391,7 +432,15 @@ class MainWindow(QMainWindow):
         chart_layout.addWidget(chart_title)
 
         self.plot_widget = pg.PlotWidget()
-
+        # 添加图例
+        self.plot_widget.addLegend(labelTextColor="#42536B")
+        self.plot_curves = {
+            key: self.plot_widget.plot(
+                pen=pg.mkPen(CHANNELS[key][2], width=2),
+                name=CHANNELS[key][0], connect="finite"
+            )
+            for key in POWER_KEYS
+        }
         self.plot_widget.setBackground("#FFFFFF")
         self.plot_widget.setLabel("left", "功率", units="W")
         self.plot_widget.setLabel("bottom", "时间", units="s")
@@ -438,6 +487,190 @@ class MainWindow(QMainWindow):
 
         return card
 
+    # ==================== 实时监控 ====================
+
+    def create_monitor(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(26, 20, 26, 22)
+        layout.setSpacing(14)
+        header = QHBoxLayout()
+        title = QLabel("实时监控")
+        title.setObjectName("SectionTitle")
+        header.addWidget(title)
+        header.addStretch()
+        self.stream_status = QLabel()
+        header.addWidget(self.stream_status)
+        layout.addLayout(header)
+
+        # 只统计本次连接中含有可用测量值的帧。
+        strip = QFrame()
+        strip.setObjectName("Panel")
+        row = QHBoxLayout(strip)
+        row.setContentsMargins(20, 11, 20, 11)
+        self.metrics = {}
+        for key, name in (("count", "有效帧数"), ("rate", "接收频率"),
+                          ("last", "最后接收时间"), ("age", "距上次接收")):
+            cell = QVBoxLayout()
+            cell.setSpacing(3)
+            caption = QLabel(name)
+            caption.setStyleSheet("color:#617288; font-size:12px")
+            label = QLabel("--")
+            label.setStyleSheet("color:#223954; font-size:18px; font-weight:bold")
+            cell.addWidget(caption)
+            cell.addWidget(label)
+            self.metrics[key] = label
+            row.addLayout(cell, 1)
+        self.metrics["rate"].setToolTip("按最近最多 10 个连续接收间隔计算，超时后重新统计")
+        layout.addWidget(strip)
+
+        content = QHBoxLayout()
+        content.setSpacing(14)
+        layout.addLayout(content, 1)
+        panel = QFrame()
+        panel.setObjectName("Panel")
+        panel.setFixedWidth(246)
+        column = QVBoxLayout(panel)
+        column.setContentsMargins(10, 13, 10, 11)
+        column.setSpacing(4)
+        captions = QHBoxLayout()
+        captions.setContentsMargins(12, 0, 12, 6)
+        captions.addWidget(QLabel("监测通道"))
+        captions.addStretch()
+        captions.addWidget(QLabel("当前值"))
+        column.addLayout(captions)
+        self.channels = QButtonGroup(self)
+        self.channel_values = {}
+        for key, (name, unit, color, _) in CHANNELS.items():
+            button = QPushButton()
+            button.setAccessibleName(name)
+            button.setCheckable(True)
+            button.setCursor(Qt.PointingHandCursor)
+            button.setMinimumHeight(34)
+            button.setMaximumHeight(62)
+            button.setStyleSheet("""
+                QPushButton { border:1px solid transparent; border-radius:6px; background:white; }
+                QPushButton:hover { background:#F3F7FC; }
+                QPushButton:checked { background:#EAF4FF; border-color:#BDDBF9; }
+                QPushButton:focus { border:1px solid #1677D2; }
+            """)
+            line = QHBoxLayout(button)
+            line.setContentsMargins(10, 1, 10, 1)
+            mark = QFrame()
+            mark.setFixedSize(4, 15)
+            mark.setStyleSheet(f"background:{color}; border-radius:2px")
+            reading = QLabel("--")
+            reading.setStyleSheet("font-weight:bold; color:#203C59")
+            for item in (mark, QLabel(name), reading):
+                item.setAttribute(Qt.WA_TransparentForMouseEvents)
+                if item is reading:
+                    line.addStretch()
+                line.addWidget(item)
+            self.channels.addButton(button)
+            self.channel_values[key] = reading
+            button.clicked.connect(lambda checked=False, k=key: self.select_channel(k))
+            button.setChecked(key == self.selected_key)
+            column.addWidget(button, 1)
+        content.addWidget(panel)
+
+        trend = QFrame()
+        trend.setObjectName("Panel")
+        box = QVBoxLayout(trend)
+        box.setContentsMargins(18, 14, 18, 16)
+        box.setSpacing(9)
+        toolbar = QHBoxLayout()
+        self.trend_title = QLabel()
+        self.trend_title.setStyleSheet("font-size:16px; font-weight:bold; color:#21364D")
+        toolbar.addWidget(self.trend_title)
+        toolbar.addStretch()
+        self.frame_range = QComboBox()
+        for n in (30, 60, self.max_plot_points):
+            self.frame_range.addItem(f"最近 {n} 帧", n)
+        self.frame_range.setCurrentIndex(2)
+        self.frame_range.setMinimumWidth(120)
+        self.frame_range.setMinimumHeight(29)
+        self.frame_range.currentIndexChanged.connect(self.draw_monitor)
+        toolbar.addWidget(self.frame_range)
+        box.addLayout(toolbar)
+
+        self.trend_stack = QStackedWidget()
+        self.empty_trend = QLabel("等待 STM32 发送数据")
+        self.empty_trend.setAlignment(Qt.AlignCenter)
+        self.empty_trend.setStyleSheet("color:#657890; background:#F7FAFD; border-radius:6px")
+        self.trend_stack.addWidget(self.empty_trend)
+        self.trend_plot = pg.PlotWidget(background="w")
+        self.trend_plot.setMinimumSize(220, 140)
+        self.trend_plot.hideButtons()
+        self.trend_plot.setMouseEnabled(x=False, y=False)
+        self.trend_plot.setMenuEnabled(False)
+        self.trend_plot.setLabel("bottom", "距首帧时间", units="s", color="#506279")
+        self.trend_plot.showGrid(x=True, y=True, alpha=0.22)
+        for axis_name in ("left", "bottom"):
+            axis = self.trend_plot.getAxis(axis_name)
+            axis.setTextPen("#52667F")
+            axis.setPen("#637B96")
+            axis.enableAutoSIPrefix(False)
+        self.trend_curve = self.trend_plot.plot(connect="finite")
+        self.trend_stack.addWidget(self.trend_plot)
+        box.addWidget(self.trend_stack, 1)
+        stats = QHBoxLayout()
+        self.stat_labels = []
+        for name in ("最小值", "平均值", "最大值"):
+            col = QVBoxLayout()
+            col.setSpacing(3)
+            caption = QLabel(name)
+            caption.setStyleSheet("font-size:12px; color:#617288")
+            value = QLabel("--")
+            value.setStyleSheet("font-size:16px; font-weight:bold; color:#21364D")
+            self.stat_labels.append(value)
+            col.addWidget(caption)
+            col.addWidget(value)
+            stats.addLayout(col, 1)
+        box.addLayout(stats)
+        content.addWidget(trend, 1)
+        self.select_channel(self.selected_key)
+        return page
+
+    def select_channel(self, key):
+        self.selected_key = key
+        name, unit, color, _ = CHANNELS[key]
+        self.trend_title.setText(f"{name}趋势  ({unit})")
+        self.trend_curve.setPen(pg.mkPen(color, width=2.5))
+        self.draw_monitor()
+
+    def draw_monitor(self, *_):
+        key = self.selected_key
+        limit = self.frame_range.currentData()
+        xs = list(self.plot_times)[-limit:]
+        ys = list(self.plot_data[key])[-limit:]
+        usable = [v for v in ys if math.isfinite(v)]
+        self.trend_stack.setCurrentIndex(1 if usable else 0)
+        unit = CHANNELS[key][1]
+        if not usable:
+            self.empty_trend.setText("此范围内暂无该通道数据" if xs else "等待 STM32 发送数据")
+            self.trend_curve.clear()
+            for label in self.stat_labels:
+                label.setText("--")
+            return
+        self.draw_curve(self.trend_curve, xs, ys, CHANNELS[key][2])
+        values = min(usable), sum(usable) / len(usable), max(usable)
+        for label, v in zip(self.stat_labels, values):
+            label.setText(f"{display_value(key, v)} {unit}")
+
+    @staticmethod
+    def draw_curve(curve, xs, ys, color):
+        # 恢复接收后留下断点，避免用直线跨过无数据时段。
+        tx, ty = [], []
+        for i, (x, y) in enumerate(zip(xs, ys)):
+            if i and x - xs[i - 1] >= TIMEOUT_S:
+                tx.append((xs[i - 1] + x) / 2)
+                ty.append(math.nan)
+            tx.append(x)
+            ty.append(y)
+        points = len(tx) < 15 or any(not math.isfinite(v) for v in ty)
+        curve.setData(tx, ty, connect="finite", symbol="o" if points else None,
+                      symbolSize=5, symbolPen=None, symbolBrush=color)
+
     # ==================== 其他页面 ====================
 
     def create_placeholder(self, name):
@@ -465,8 +698,9 @@ class MainWindow(QMainWindow):
 
         footer = QFrame()
         footer.setFixedHeight(35)
+        footer.setObjectName("FooterBar")
         footer.setStyleSheet("""
-            QFrame {
+            QFrame#FooterBar {
                 background-color: #FFFFFF;
                 border-top: 1px solid #E5EAF0;
             }
@@ -475,15 +709,15 @@ class MainWindow(QMainWindow):
         layout = QHBoxLayout(footer)
         layout.setContentsMargins(20, 0, 20, 0)
 
-        status = QLabel("通信状态：等待连接")
-        status.setObjectName("Footer")
+        self.footer_comm_status = QLabel("通信状态：等待连接")
+        self.footer_comm_status.setObjectName("Footer")
 
-        data_status = QLabel("数据状态：暂无数据")
-        data_status.setObjectName("Footer")
+        self.footer_data_status = QLabel("数据状态：暂无数据")
+        self.footer_data_status.setObjectName("Footer")
 
-        layout.addWidget(status)
+        layout.addWidget(self.footer_comm_status)
         layout.addStretch()
-        layout.addWidget(data_status)
+        layout.addWidget(self.footer_data_status)
 
         return footer
 
@@ -492,6 +726,8 @@ class MainWindow(QMainWindow):
     def switch_page(self, index):
 
         self.stack.setCurrentIndex(index)
+        self.dirty = True
+        self.refresh_display()
 
         for i, button in enumerate(self.nav_buttons):
             button.setChecked(i == index)
@@ -551,7 +787,14 @@ class MainWindow(QMainWindow):
                 self.on_serial_error
             )
             # 所有信号连接完成后，再启动线程
-            self.serial_manager.start_connection()
+            if not self.serial_manager.start_connection():
+                self.last_error = "接收线程启动失败"
+                self.apply_connection(False)
+                return
+            self.last_error = ""
+            self.refresh_button.setEnabled(False)
+            self.stream_status.setText("正在连接")
+            self.footer_data_status.setText("数据状态：等待连接")
 
             self.connect_button.setEnabled(False)
             self.port_combo.setEnabled(False)
@@ -560,48 +803,154 @@ class MainWindow(QMainWindow):
             self.connection_label.setText("● 正在连接...")
 
     def disconnect_serial(self):
-
         self.serial_manager.disconnect_port()
+        self.last_error = ""
+        self.apply_connection(False)
 
-        self.connect_button.setEnabled(True)
-        self.disconnect_button.setEnabled(False)
-
-        self.port_combo.setEnabled(True)
-        self.baud_combo.setEnabled(True)
-
-        self.connection_label.setText("● 未连接")
-
+    @Slot(bool)
     def on_connection_changed(self, connected):
+        source = self.sender()
+        if source is not None and source is not self.serial_manager.worker:
+            return
+        self.apply_connection(connected)
 
+    def apply_connection(self, connected):
+        self.connected = connected
         if connected:
+            self.reset_samples()
+            self.connected_at = time.monotonic()
+        self.connection_label.setText("● 已连接" if connected else "● 未连接")
+        color = "#13865E" if connected else "#B26A0A"
+        self.connection_label.setStyleSheet(f"color:{color}; font-weight:bold")
+        self.footer_comm_status.setText("通信状态：" + ("已连接" if connected else "未连接"))
+        for control in (self.connect_button, self.port_combo, self.baud_combo, self.refresh_button):
+            control.setEnabled(not connected)
+        self.disconnect_button.setEnabled(connected)
+        self.dirty = True
+        self.refresh_display()
 
-            self.connection_label.setText("● 已连接")
-            self.connection_label.setStyleSheet(
-                "color: #16A36A; font-weight: bold;"
-            )
+    def reset_samples(self):
+        self.plot_times = deque(maxlen=self.max_plot_points)
+        self.plot_data = {k: deque(maxlen=self.max_plot_points) for k in CHANNELS}
+        self.rate_times = deque(maxlen=11)
+        self.frame_count = 0
+        self.first_frame = None
+        self.last_frame = None
+        self.last_time_text = "--"
+        self.last_error = ""
+        self.missing = 0
+        self.dirty = True
+        self.live_values = False
 
-            self.connect_button.setEnabled(False)
-            self.disconnect_button.setEnabled(True)
-
-        else:
-
-            self.connection_label.setText("● 未连接")
-            self.connection_label.setStyleSheet(
-                "color: #E69A27; font-weight: bold;"
-            )
-
-            self.connect_button.setEnabled(True)
-            self.disconnect_button.setEnabled(False)
-
-            self.port_combo.setEnabled(True)
-            self.baud_combo.setEnabled(True)
-
+    @Slot(dict)
     def on_data_received(self, data):
+        if not self.connected or not isinstance(data, dict):
+            return
+        if self.sender() is not None and self.sender() is not self.serial_manager.worker:
+            return
+        sample = {key: read_value(data.get(key)) for key in CHANNELS}
+        missing = sum(not math.isfinite(v) for v in sample.values())
+        if missing == len(CHANNELS):
+            self.last_error = "未收到有效测量值"
+            return
+        now = time.monotonic()
+        if self.first_frame is None:
+            self.first_frame = now
+        if self.last_frame is not None and now - self.last_frame >= TIMEOUT_S:
+            self.rate_times.clear()
+        self.last_frame = now
+        self.last_time_text = time.strftime("%H:%M:%S")
+        self.rate_times.append(now)
+        self.frame_count += 1
+        self.missing = missing
+        self.last_error = ""
+        self.plot_times.append(now - self.first_frame)
+        for key, value in sample.items():
+            self.plot_data[key].append(value)
+        self.dirty = True
 
-        # 暂时打印接收到的数据
-        print("STM32数据：", data)
-
+    @Slot(str)
     def on_serial_error(self, error):
-
+        if self.sender() is not None and self.sender() is not self.serial_manager.worker:
+            return
         print("串口信息：", error)
+        # 下位机启动提示是普通文本，串口模块仍会向控制台报告这一行。
+        if error == "JSON 数据解析失败：STM32 USART1 Start!":
+            return
+        self.last_error = error
+        self.refresh_display()
 
+    def refresh_display(self):
+        now = time.monotonic()
+        age = now - self.last_frame if self.last_frame is not None else None
+        stale = self.connected and (
+            age >= TIMEOUT_S if age is not None else now - self.connected_at >= TIMEOUT_S
+        )
+        active = self.connected and age is not None and not stale
+        color = "#AC6307"
+        if not self.connected and not self.connect_button.isEnabled():
+            status = "正在连接"
+        elif not self.connected:
+            status = "串口异常" if self.last_error else "已断开" if self.frame_count else "未连接"
+            if self.frame_count:
+                status += " · 曲线保留上次记录"
+        elif stale:
+            status = f"接收超时 · 已超过 {TIMEOUT_S:g} 秒"
+        elif self.last_error:
+            status = "数据异常 · 悬停查看详情"
+        elif age is None:
+            status = "等待首帧"
+        elif self.missing:
+            status = f"部分数据缺失 · {self.missing} 项"
+        else:
+            status, color = "正常接收", "#13865E"
+
+        if status != self.stream_status.text():
+            self.stream_status.setText(status)
+            self.stream_status.setStyleSheet(f"color:{color}; font-weight:bold")
+            self.footer_data_status.setText("数据状态：" + status)
+        self.stream_status.setToolTip(self.last_error[:160])
+        self.footer_data_status.setToolTip(self.last_error[:160])
+        rate = "--"
+        if active and len(self.rate_times) >= 2:
+            span = self.rate_times[-1] - self.rate_times[0]
+            if span > 0:
+                rate = f"{(len(self.rate_times) - 1) / span:.2f} Hz"
+        elif stale:
+            rate = "0.00 Hz"
+        self.metrics["rate"].setText(rate)
+        self.metrics["count"].setText(str(self.frame_count))
+        self.metrics["last"].setText(self.last_time_text)
+        self.metrics["age"].setText(f"{age:.1f} s" if age is not None and self.connected else "--")
+
+        if not self.dirty and self.live_values == active:
+            return
+        self.live_values = active
+        for key, card in self.cards.items():
+            value = self.plot_data[key][-1] if active else math.nan
+            text = display_value(key, value)
+            card.setText(text)
+            self.channel_values[key].setText(f"{text} {CHANNELS[key][1]}")
+        if self.stack.currentIndex() == 0:
+            for key, curve in self.plot_curves.items():
+                self.draw_curve(curve, self.plot_times, self.plot_data[key], CHANNELS[key][2])
+        elif self.stack.currentIndex() == 1:
+            self.draw_monitor()
+        self.dirty = False
+
+    def closeEvent(self, event):
+        # 若端口仍在打开，等待工作线程完成初始化后再停止，避免销毁正在运行的线程。
+        worker = self.serial_manager.worker
+        if worker is not None and worker.isRunning():
+            if worker.running:
+                worker.stop()
+            if worker.isRunning():
+                event.ignore()
+                if not self._closing:
+                    self._closing = True
+                    self.setEnabled(False)
+                QTimer.singleShot(100, self.close)
+                return
+        self.refresh_timer.stop()
+        self.serial_manager.disconnect_port()
+        event.accept()
