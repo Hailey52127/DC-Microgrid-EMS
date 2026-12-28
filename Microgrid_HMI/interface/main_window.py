@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QGridLayout, QComboBox, QButtonGroup
 )
 from communication.serial_manager import SerialManager
+from interface.history_page import HistoryPage
 from PySide6.QtCore import Qt, QTimer, Slot
 import pyqtgraph as pg
 
@@ -216,9 +217,11 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.stack.addWidget(self.create_dashboard())
         self.stack.addWidget(self.create_monitor())
-        for name in self.page_names[2:]:
+        for name in self.page_names[2:4]:
             self.stack.addWidget(self.create_placeholder(name))
 
+        self.history = HistoryPage(CHANNELS)
+        self.stack.addWidget(self.history)
         right_layout.addWidget(self.stack)
 
         # 底部状态栏
@@ -660,6 +663,9 @@ class MainWindow(QMainWindow):
     @staticmethod
     def draw_curve(curve, xs, ys, color):
         # 恢复接收后留下断点，避免用直线跨过无数据时段。
+        if not any(math.isfinite(v) for v in ys):
+            curve.clear()
+            return
         tx, ty = [], []
         for i, (x, y) in enumerate(zip(xs, ys)):
             if i and x - xs[i - 1] >= TIMEOUT_S:
@@ -717,6 +723,11 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(self.footer_comm_status)
         layout.addStretch()
+        self.history.status_label = QLabel()
+        self.history.status_label.setObjectName("Footer")
+        self.history.update_status()
+        layout.addWidget(self.history.status_label)
+        layout.addStretch()
         layout.addWidget(self.footer_data_status)
 
         return footer
@@ -726,6 +737,8 @@ class MainWindow(QMainWindow):
     def switch_page(self, index):
 
         self.stack.setCurrentIndex(index)
+        if self.stack.currentWidget() is self.history:
+            self.history.query()
         self.dirty = True
         self.refresh_display()
 
@@ -816,6 +829,7 @@ class MainWindow(QMainWindow):
 
     def apply_connection(self, connected):
         self.connected = connected
+        self.history.set_connected(connected)
         if connected:
             self.reset_samples()
             self.connected_at = time.monotonic()
@@ -862,6 +876,7 @@ class MainWindow(QMainWindow):
         self.last_time_text = time.strftime("%H:%M:%S")
         self.rate_times.append(now)
         self.frame_count += 1
+        self.history.record(sample)  # 每个有效帧只在这里入库一次
         self.missing = missing
         self.last_error = ""
         self.plot_times.append(now - self.first_frame)
@@ -951,6 +966,14 @@ class MainWindow(QMainWindow):
                     self.setEnabled(False)
                 QTimer.singleShot(100, self.close)
                 return
+        # 在退出前等候已接收的帧和 CSV 导出写完，避免在 GUI 线程阻塞等待磁盘。
+        self.history.poll()
+        if self.history.writes or self.history.job is not None:
+            self.setEnabled(False)
+            event.ignore()
+            QTimer.singleShot(100, self.close)
+            return
+        self.history.shutdown()
         self.refresh_timer.stop()
         self.serial_manager.disconnect_port()
         event.accept()
