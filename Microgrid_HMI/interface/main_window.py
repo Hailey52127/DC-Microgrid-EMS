@@ -17,13 +17,18 @@ import pyqtgraph as pg
 
 # 与 STM32 的 JSON 字段一致。顺序同总览页，最后一列为小数位数。
 CHANNELS = {
-    "pv_power":        ("光伏功率", "W",   "#DA8609", 2),
+    "pv_power":        ("光伏功率", "W",   "#DA8609", 6),
+    "pv_voltage":      ("光伏电压", "V",   "#147D92", 4),
+    "pv_current":      ("光伏电流", "A",   "#7856BE", 6),
+
     "wind_power":      ("风电功率", "W",   "#1677D2", 2),
     "battery_power":   ("储能功率", "W",   "#13865E", 2),
     "load_power":      ("负载功率", "W",   "#D84848", 2),
+
     "battery_voltage": ("电池电压", "V",   "#7057CA", 2),
     "battery_current": ("电池电流", "A",   "#137C99", 2),
     "battery_soc":     ("电池 SOC", "%",   "#39744C", 0),
+
     "light":           ("环境光照", "Lux", "#AE6920", 0),
 }
 TIMEOUT_S = 3.0  # 目前 STM32 约每秒发送一次
@@ -862,11 +867,43 @@ class MainWindow(QMainWindow):
             return
         if self.sender() is not None and self.sender() is not self.serial_manager.worker:
             return
-        sample = {key: read_value(data.get(key)) for key in CHANNELS}
-        missing = sum(not math.isfinite(v) for v in sample.values())
-        if missing == len(CHANNELS):
+        sample = {
+            key: read_value(data.get(key))
+            for key in CHANNELS
+        }
+
+        if not any(math.isfinite(v) for v in sample.values()):
             self.last_error = "未收到有效测量值"
             return
+
+        # 判断当前采集模式
+        required = CHANNELS
+
+        # 光伏独立采集模式
+        if "load_v" in data and not any(
+                k in data for k in (
+                        "wind_power",
+                        "battery_power",
+                        "load_power"
+                )
+        ):
+            required = (
+                "pv_voltage",
+                "pv_current",
+                "pv_power"
+            )
+
+        # 兼容之前的八通道测试程序
+        elif "pv_voltage" not in data and "pv_current" not in data:
+            required = [
+                k for k in CHANNELS
+                if k not in ("pv_voltage", "pv_current")
+            ]
+
+        missing = sum(
+            not math.isfinite(sample[k])
+            for k in required
+        )
         now = time.monotonic()
         if self.first_frame is None:
             self.first_frame = now
