@@ -727,6 +727,26 @@
               <FileType>1</FileType>
               <FilePath>.\my_lib\spi.c</FilePath>
             </File>
+            <File>
+              <FileName>ina226.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\my_lib\ina226.c</FilePath>
+            </File>
+            <File>
+              <FileName>ina226.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>.\my_lib\ina226.h</FilePath>
+            </File>
+            <File>
+              <FileName>BH1750.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\my_lib\BH1750.c</FilePath>
+            </File>
+            <File>
+              <FileName>BH1750.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>.\my_lib\BH1750.h</FilePath>
+            </File>
           </Files>
         </Group>
       </Groups>

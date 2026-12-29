@@ -200,109 +200,313 @@
 
 
 
+//#include "stm32f10x.h"
+//#include "usart.h"
+//#include "delay.h"
+
+///**
+// * USART1 初始化
+// * PA9  -> USART1_TX
+// * PA10 -> USART1_RX
+// * 波特率：115200
+// * 格式：8N1
+// */
+//void USART1_Init(void)
+//{
+//    GPIO_InitTypeDef GPIO_InitStructure;
+//    USART_InitTypeDef USART_InitStructure;
+
+//    /* 1. 开启时钟 */
+//    RCC_APB2PeriphClockCmd(
+//        RCC_APB2Periph_GPIOA | RCC_APB2Periph_USART1,
+//        ENABLE
+//    );
+
+//    /* 2. 配置 PA9 为复用推挽输出 */
+//    GPIO_InitStructure.GPIO_Pin = GPIO_Pin_9;
+//    GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
+//    GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_PP;
+//    GPIO_Init(GPIOA, &GPIO_InitStructure);
+
+//    /* 3. 配置 PA10 为浮空输入 */
+//    GPIO_InitStructure.GPIO_Pin = GPIO_Pin_10;
+//    GPIO_InitStructure.GPIO_Mode = GPIO_Mode_IN_FLOATING;
+//    GPIO_Init(GPIOA, &GPIO_InitStructure);
+
+//    /* 4. USART1 参数配置 */
+//    USART_InitStructure.USART_BaudRate = 115200;
+//    USART_InitStructure.USART_WordLength = USART_WordLength_8b;
+//    USART_InitStructure.USART_StopBits = USART_StopBits_1;
+//    USART_InitStructure.USART_Parity = USART_Parity_No;
+//    USART_InitStructure.USART_HardwareFlowControl =
+//        USART_HardwareFlowControl_None;
+//    USART_InitStructure.USART_Mode =
+//        USART_Mode_Tx | USART_Mode_Rx;
+
+//    USART_Init(USART1, &USART_InitStructure);
+
+//    /* 5. 使能 USART1 */
+//    USART_Cmd(USART1, ENABLE);
+//}
+
+//int main(void)
+//{
+//    /* 初始化延迟模块 */
+//    Delay_Init();
+
+//    /* 初始化 USART1 */
+//    USART1_Init();
+
+//    /* 发送启动信息 */
+//    My_USART_SendString(
+//        USART1,
+//        "STM32 USART1 Start!\r\n"
+//    );
+
+//    while (1)
+//    {
+//        /* 发送 JSON 测试数据 */
+//        My_USART_SendString(
+//            USART1,
+//            "{\"pv_power\":1.25,"
+//            "\"wind_power\":0.85,"
+//            "\"battery_power\":0.5,"
+//            "\"load_power\":1.5,"
+//            "\"battery_voltage\":3.92,"
+//            "\"battery_current\":0.45,"
+//            "\"battery_soc\":78,"
+//            "\"light\":520}\r\n"
+//        );
+
+//        Delay(1000);
+//    }
+//}
+
 #include "stm32f10x.h"
-#include "usart.h"
+#include "stm32f10x_rcc.h"
+#include "stm32f10x_gpio.h"
+#include "stm32f10x_usart.h"
+#include "stm32f10x_i2c.h"
+
 #include "delay.h"
+#include "usart.h"
+#include "ina226.h"
 
-/**
- * USART1 初始化
- * PA9  -> USART1_TX
- * PA10 -> USART1_RX
- * 波特率：115200
- * 格式：8N1
- */
-void USART1_Init(void)
+/*==================== 参数设置 ====================*/
+
+/* INA226 采样电阻 R100 */
+#define SHUNT_OHM      0.100f
+
+/*==================== 串口初始化 ====================*/
+
+static void Test_UART_Init(void)
 {
-    GPIO_InitTypeDef GPIO_InitStructure;
-    USART_InitTypeDef USART_InitStructure;
+    GPIO_InitTypeDef gpio;
+    USART_InitTypeDef uart;
 
-    /* 1. 开启时钟 */
     RCC_APB2PeriphClockCmd(
-        RCC_APB2Periph_GPIOA | RCC_APB2Periph_USART1,
+        RCC_APB2Periph_GPIOA |
+        RCC_APB2Periph_USART1,
         ENABLE
     );
 
-    /* 2. 配置 PA9 为复用推挽输出 */
-    GPIO_InitStructure.GPIO_Pin = GPIO_Pin_9;
-    GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
-    GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_PP;
-    GPIO_Init(GPIOA, &GPIO_InitStructure);
+    /* PA9：TX */
+    gpio.GPIO_Pin = GPIO_Pin_9;
+    gpio.GPIO_Speed = GPIO_Speed_50MHz;
+    gpio.GPIO_Mode = GPIO_Mode_AF_PP;
+    GPIO_Init(GPIOA, &gpio);
 
-    /* 3. 配置 PA10 为浮空输入 */
-    GPIO_InitStructure.GPIO_Pin = GPIO_Pin_10;
-    GPIO_InitStructure.GPIO_Mode = GPIO_Mode_IN_FLOATING;
-    GPIO_Init(GPIOA, &GPIO_InitStructure);
+    /* PA10：RX */
+    gpio.GPIO_Pin = GPIO_Pin_10;
+    gpio.GPIO_Mode = GPIO_Mode_IN_FLOATING;
+    GPIO_Init(GPIOA, &gpio);
 
-    /* 4. USART1 参数配置 */
-    USART_InitStructure.USART_BaudRate = 115200;
-    USART_InitStructure.USART_WordLength = USART_WordLength_8b;
-    USART_InitStructure.USART_StopBits = USART_StopBits_1;
-    USART_InitStructure.USART_Parity = USART_Parity_No;
-    USART_InitStructure.USART_HardwareFlowControl =
+    uart.USART_BaudRate = 115200;
+    uart.USART_WordLength = USART_WordLength_8b;
+    uart.USART_StopBits = USART_StopBits_1;
+    uart.USART_Parity = USART_Parity_No;
+
+    uart.USART_HardwareFlowControl =
         USART_HardwareFlowControl_None;
-    USART_InitStructure.USART_Mode =
+
+    uart.USART_Mode =
         USART_Mode_Tx | USART_Mode_Rx;
 
-    USART_Init(USART1, &USART_InitStructure);
+    USART_Init(USART1, &uart);
 
-    /* 5. 使能 USART1 */
     USART_Cmd(USART1, ENABLE);
 }
 
+/*==================== I2C初始化 ====================*/
+
+static void Test_I2C_Init(void)
+{
+    GPIO_InitTypeDef gpio;
+    I2C_InitTypeDef cfg;
+
+    RCC_APB2PeriphClockCmd(
+        RCC_APB2Periph_GPIOB,
+        ENABLE
+    );
+
+    RCC_APB1PeriphClockCmd(
+        RCC_APB1Periph_I2C1,
+        ENABLE
+    );
+
+    I2C_DeInit(I2C1);
+
+    /* PB6：SCL，PB7：SDA */
+    gpio.GPIO_Pin = GPIO_Pin_6 | GPIO_Pin_7;
+    gpio.GPIO_Speed = GPIO_Speed_50MHz;
+    gpio.GPIO_Mode = GPIO_Mode_AF_OD;
+
+    GPIO_Init(GPIOB, &gpio);
+
+    cfg.I2C_ClockSpeed = 100000;
+    cfg.I2C_Mode = I2C_Mode_I2C;
+    cfg.I2C_DutyCycle = I2C_DutyCycle_2;
+    cfg.I2C_OwnAddress1 = 0;
+
+    cfg.I2C_Ack = I2C_Ack_Enable;
+
+    cfg.I2C_AcknowledgedAddress =
+        I2C_AcknowledgedAddress_7bit;
+
+    I2C_Init(I2C1, &cfg);
+
+    I2C_Cmd(I2C1, ENABLE);
+}
+
+/*==================== 数据格式转换 ====================*/
+
+/* 避免使用浮点型printf */
+static long micro(float x)
+{
+    x *= 1000000.0f;
+
+    return (long)(
+        x >= 0.0f ?
+        x + 0.5f :
+        x - 0.5f
+    );
+}
+
+/*==================== 光伏数据采集 ====================*/
+
+static int Report_PV(void)
+{
+    INA226_Sample s;
+
+    uint16_t mfr;
+    uint16_t die;
+
+    float voltage;
+    float power;
+
+    int rc;
+
+    /* 检测INA226 */
+
+    rc = INA226_Identify(
+        I2C1,
+        INA226_ADDR_DEFAULT,
+        &mfr,
+        &die
+    );
+
+    if (rc != INA226_OK)
+    {
+        My_USART_Printf(
+            USART1,
+            "{\"error\":\"ID\",\"code\":%d}\r\n",
+            rc
+        );
+
+        return rc;
+    }
+
+    /* 读取INA226数据 */
+
+    rc = INA226_ReadSample(
+        I2C1,
+        INA226_ADDR_DEFAULT,
+        SHUNT_OHM,
+        &s
+    );
+
+    if (rc != INA226_OK)
+    {
+        My_USART_Printf(
+            USART1,
+            "{\"error\":\"SAMPLE\",\"code\":%d}\r\n",
+            rc
+        );
+
+        return rc;
+    }
+
+    /*
+     * VBS连接IN-
+     * 光伏电压 = 负载电压 + 分流电阻压降
+     */
+
+    voltage = s.bus_V + s.shunt_mV * 0.001f;
+
+    /* 计算光伏输出功率 */
+
+    power = voltage * s.current_A;
+
+    /* JSON格式发送 */
+
+    My_USART_Printf(
+        USART1,
+        "{\"pv_voltage\":%lde-6,"
+        "\"pv_current\":%lde-6,"
+        "\"pv_power\":%lde-6,"
+        "\"load_v\":%lde-6}\r\n",
+
+        micro(voltage),
+        micro(s.current_A),
+        micro(power),
+        micro(s.bus_V)
+    );
+
+    return INA226_OK;
+}
+
+/*==================== 主函数 ====================*/
+
 int main(void)
 {
-    /* 初始化延迟模块 */
+    int rc;
+
     Delay_Init();
 
-    /* 初始化 USART1 */
-    USART1_Init();
+    Test_UART_Init();
 
-    /* 发送启动信息 */
-    My_USART_SendString(
-        USART1,
-        "STM32 USART1 Start!\r\n"
-    );
+    Test_I2C_Init();
+
+    Delay(50);
 
     while (1)
     {
-        /* 发送 JSON 测试数据 */
-        My_USART_SendString(
-            USART1,
-            "{\"pv_power\":1.25,"
-            "\"wind_power\":0.85,"
-            "\"battery_power\":0.5,"
-            "\"load_power\":1.5,"
-            "\"battery_voltage\":3.92,"
-            "\"battery_current\":0.45,"
-            "\"battery_soc\":78,"
-            "\"light\":520}\r\n"
-        );
+        /* 采集并发送光伏数据 */
+
+        rc = Report_PV();
+
+        /* 每秒采集一次 */
 
         Delay(1000);
+
+        /* I2C异常恢复 */
+
+        if (rc == INA226_TIMEOUT ||
+            rc == INA226_BUS_ERROR)
+        {
+            Test_I2C_Init();
+
+            Delay(10);
+        }
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
