@@ -15,7 +15,25 @@ from PySide6.QtWidgets import (
 )
 import pyqtgraph as pg
 
-from data.database_manager import DatabaseManager, FIELDS, SOURCES, timestamp_text
+from data.database_manager import (
+    DatabaseManager,
+    FIELDS as DB_FIELDS,
+    SOURCES,
+    timestamp_text
+)
+
+# 优先显示光伏相关数据
+PV_FIELDS = (
+    "pv_power",
+    "pv_voltage",
+    "pv_current",
+    "light"
+)
+
+FIELDS = PV_FIELDS + tuple(
+    k for k in DB_FIELDS
+    if k not in PV_FIELDS
+)
 
 
 class HistoryPage(QWidget):
@@ -147,7 +165,7 @@ class HistoryPage(QWidget):
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(27)
         h = self.table.horizontalHeader()
-        h.setMinimumSectionSize(64)
+        h.setMinimumSectionSize(84)
         h.setSectionResizeMode(QHeaderView.Stretch)
         h.setSectionResizeMode(0, QHeaderView.Fixed)
         h.setSectionResizeMode(1, QHeaderView.Fixed)
@@ -307,10 +325,15 @@ class HistoryPage(QWidget):
         if not self.result:
             return
         key = self.channel.currentData()
-        _, unit, color, _ = self.channels[key]
+        _, unit, color, digits = self.channels[key]
         lo, mean, hi, count = self.result["stats"][key]
         if count:
-            text = f"所选时段   最小 {lo:.2f}    平均 {mean:.2f}    最大 {hi:.2f} {unit}"
+            text = (
+                f"所选时段   "
+                f"最小 {lo:.{digits}f}    "
+                f"平均 {mean:.{digits}f}    "
+                f"最大 {hi:.{digits}f} {unit}"
+            )
         else:
             text = "所选时段无该通道数据"
         self.summary.setText(text)

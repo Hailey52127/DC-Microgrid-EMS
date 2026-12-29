@@ -890,7 +890,8 @@ class MainWindow(QMainWindow):
             required = (
                 "pv_voltage",
                 "pv_current",
-                "pv_power"
+                "pv_power",
+                "light"
             )
 
         # 兼容之前的八通道测试程序

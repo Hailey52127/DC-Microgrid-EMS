@@ -24,3 +24,4 @@ int BH1750_Init(void);
 int BH1750_ReadLux(uint16_t *lux);
 
 #endif
+

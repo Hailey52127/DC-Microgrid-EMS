@@ -8,8 +8,18 @@ from datetime import datetime
 from pathlib import Path
 
 DEFAULT_PATH = Path(__file__).resolve().with_name("microgrid.db")
-FIELDS = ("pv_power", "wind_power", "battery_power", "load_power",
-          "battery_voltage", "battery_current", "battery_soc", "light")
+FIELDS = (
+    "pv_power",
+    "wind_power",
+    "battery_power",
+    "load_power",
+    "battery_voltage",
+    "battery_current",
+    "battery_soc",
+    "light",
+    "pv_voltage",
+    "pv_current"
+)
 SOURCES = {"test": "测试", "sensor": "实测"}
 COLUMNS = ", ".join(FIELDS)
 
@@ -47,6 +57,39 @@ class DatabaseManager:
                     battery_voltage REAL, battery_current REAL, battery_soc REAL, light REAL
                 )
             """)
+            # 获取已有数据库字段
+            cols = {
+                row[1]
+                for row in db.execute(
+                    "PRAGMA table_info(telemetry)"
+                )
+            }
+
+            # 检查需要增加的字段
+            missing = [
+                k for k in ("pv_voltage", "pv_current")
+                if k not in cols
+            ]
+
+            # 升级前自动备份已有数据
+            if missing and db.execute(
+                "SELECT 1 FROM telemetry LIMIT 1"
+            ).fetchone():
+
+                backup = self.path.with_name(
+                    f"{self.path.stem}_before_pv_{time.time_ns()}.db"
+                )
+
+                with closing(sqlite3.connect(backup)) as dst:
+                    db.backup(dst)
+
+            # 增加缺失字段
+            db.execute("BEGIN IMMEDIATE")
+
+            for key in missing:
+                db.execute(
+                    f"ALTER TABLE telemetry ADD COLUMN {key} REAL"
+                )
             db.execute("CREATE INDEX IF NOT EXISTS idx_telemetry_date ON telemetry(received_ms,id)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_telemetry_source ON telemetry(source,received_ms,id)")
             db.execute(f"SELECT id, received_ms, source, session_id, {COLUMNS} FROM telemetry LIMIT 0")
@@ -66,7 +109,7 @@ class DatabaseManager:
         with closing(self._open()) as db, db:
             cur = db.execute(
                 f"INSERT INTO telemetry(received_ms,source,session_id,{COLUMNS}) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                f"VALUES({','.join('?' for _ in range(3 + len(FIELDS)))})",
                 (int(received_ms), source, session_id, *values))
             return cur.lastrowid
 
