@@ -747,6 +747,16 @@
               <FileType>5</FileType>
               <FilePath>.\my_lib\BH1750.h</FilePath>
             </File>
+            <File>
+              <FileName>ds18b20.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\my_lib\ds18b20.c</FilePath>
+            </File>
+            <File>
+              <FileName>ds18b20.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>.\my_lib\ds18b20.h</FilePath>
+            </File>
           </Files>
         </Group>
       </Groups>

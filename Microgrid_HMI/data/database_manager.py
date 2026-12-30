@@ -18,7 +18,8 @@ FIELDS = (
     "battery_soc",
     "light",
     "pv_voltage",
-    "pv_current"
+    "pv_current",
+    "temperature"
 )
 SOURCES = {"test": "测试", "sensor": "实测"}
 COLUMNS = ", ".join(FIELDS)
@@ -67,7 +68,11 @@ class DatabaseManager:
 
             # 检查需要增加的字段
             missing = [
-                k for k in ("pv_voltage", "pv_current")
+                k for k in (
+                    "pv_voltage",
+                    "pv_current",
+                    "temperature"
+                )
                 if k not in cols
             ]
 

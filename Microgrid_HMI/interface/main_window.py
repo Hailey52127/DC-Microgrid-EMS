@@ -30,6 +30,7 @@ CHANNELS = {
     "battery_soc":     ("电池 SOC", "%",   "#39744C", 0),
 
     "light":           ("环境光照", "Lux", "#AE6920", 0),
+    "temperature":     ("探头温度", "°C",  "#C05232", 4),
 }
 TIMEOUT_S = 3.0  # 目前 STM32 约每秒发送一次
 POWER_KEYS = ("pv_power", "wind_power", "battery_power", "load_power")
@@ -891,7 +892,8 @@ class MainWindow(QMainWindow):
                 "pv_voltage",
                 "pv_current",
                 "pv_power",
-                "light"
+                "light",
+                "temperature"
             )
 
         # 兼容之前的八通道测试程序

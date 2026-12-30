@@ -27,7 +27,8 @@ PV_FIELDS = (
     "pv_power",
     "pv_voltage",
     "pv_current",
-    "light"
+    "light",
+    "temperature"
 )
 
 FIELDS = PV_FIELDS + tuple(

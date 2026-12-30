@@ -34,3 +34,4 @@
 .\objects\main.o: .\my_lib\usart.h
 .\objects\main.o: .\my_lib\bh1750.h
 .\objects\main.o: .\my_lib\ina226.h
+.\objects\main.o: .\my_lib\ds18b20.h
